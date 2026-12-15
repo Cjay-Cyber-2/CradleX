@@ -52,7 +52,7 @@ def font(kind, size, weight=400):
     key = (kind, size, weight)
     if key not in _font_cache:
         path = {"ui": "PlusJakartaSans.ttf", "brand": "Manrope.ttf", "mono": "JetBrainsMono.ttf"}[kind]
-        f = ImageFont.truetype(os.path.join(FONTS, path), size)
+        f = ImageFont.truetype(os.path.join(FONTS, path), size, layout_engine=ImageFont.Layout.BASIC)
         try:
             f.set_variation_by_axes([weight])
         except Exception:
@@ -267,15 +267,29 @@ class Renderer:
         self.dev_label = dev_label
         self.stats = run.stats()
         self.logo = svg_image("cradlex-logo.svg", 900)
-        self.mark = svg_image("cradlex-mark.svg", 64)
+        self.mark = svg_image("cradlex-mark-light.svg", 64)
         self.mark_big = svg_image("cradlex-mark.svg", 220)
         # process table timeline from @G
         self.proc_events = sorted(run.G, key=lambda g: g["rt"])
         self.first_pids = {}
         for g in self.proc_events:
-            if g.get("ev") == "ready" and g["proc"] not in self.first_pids:
+            if g["proc"] in self.first_pids:
+                continue
+            if g.get("ev") == "ready" and not g.get("recover_ms"):
                 self.first_pids[g["proc"]] = g["pid"]
+            elif g.get("ev") == "died":
+                self.first_pids[g["proc"]] = g["pid"]
+            elif g.get("ev") == "restarted":
+                self.first_pids[g["proc"]] = g["old"]
         c0 = run.C[0] if run.C else {}
+        import re
+        for _, s_ in run.console:
+            m = re.match(r"\[guard\] started (\S+) pid (\d+)", s_)
+            if m and m.group(1) not in self.first_pids:
+                self.first_pids[m.group(1)] = int(m.group(2))
+            m = re.match(r"\[guard\] pid (\d+) supervising", s_)
+            if m:
+                self.first_pids["cradle-guard"] = int(m.group(1))
         self.first_pids.setdefault("cradle-ctl", c0.get("pid"))
         self.first_pids.setdefault("cradle-heater", c0.get("hpid"))
 
@@ -398,14 +412,14 @@ class Renderer:
         st_t = sc[-1][0] if sc else run.t0
         head, body = SCENE_TEXT.get(n, (title, ""))
         a = ease((t - st_t) / 0.5)
-        rr(d, (40, 112, 1130, 236), 14, fill=ELEV)
-        d.rectangle((40, 112, 48, 236), fill=TERRA)
+        rr(d, (40, 112, 1130, 248), 14, fill=ELEV)
+        d.rectangle((40, 112, 48, 248), fill=TERRA)
         text(d, (72, 126), f"SCENE {n}" if n else "SCENE 0", font("ui", 16, 700), blend(ELEV, TERRA, a))
         text(d, (72, 148), head, font("brand", 36, 700), blend(ELEV, PORCELAIN, a))
-        ly = 196
-        for ln in wrap(body, font("ui", 21, 400), 1030, d)[:2]:
-            text(d, (72, ly), ln, font("ui", 21, 400), blend(ELEV, (0xD8, 0xCC, 0xD6), a))
-            ly += 26
+        ly = 194
+        for ln in wrap(body, font("ui", 20, 400), 1030, d)[:2]:
+            text(d, (72, ly), ln, font("ui", 20, 400), blend(ELEV, (0xD8, 0xCC, 0xD6), a))
+            ly += 25
 
         # vitals tiles
         tiles = [
@@ -417,10 +431,10 @@ class Renderer:
         ]
         x = 40
         for name, val, unit, sub, col in tiles:
-            rr(d, (x, 256, x + 262, 392), 14, fill=ELEV)
-            text(d, (x + 22, 270), name.upper(), font("ui", 15, 700), MUTED)
-            text(d, (x + 22, 296), val, font("brand", 52, 700), col)
-            vw = d.textlength(val, font=font("brand", 52, 700))
+            rr(d, (x, 264, x + 262, 392), 14, fill=ELEV)
+            text(d, (x + 22, 276), name.upper(), font("ui", 15, 700), MUTED)
+            text(d, (x + 22, 298), val, font("brand", 50, 700), col)
+            vw = d.textlength(val, font=font("brand", 50, 700))
             text(d, (x + 30 + vw, 318), unit, font("ui", 22, 600), MUTED)
             text(d, (x + 22, 362), sub, font("ui", 15, 400), MUTED)
             x += 276
@@ -457,7 +471,13 @@ class Renderer:
             if len(pts) > 1:
                 d.line(pts, fill=col, width=w, joint="curve")
         poly(C, None, lambda s: Y(s["p"][1]), INFO, 2)
-        poly(C, None, lambda s: Y(s["p"][0]), CRIT if any(cc["ok"][0] == 0 for cc in C) else WARN, 2)
+        qi = next((i for i, cc in enumerate(C) if cc["ok"][0] == 0), len(C))
+        poly(C[:qi + 1], None, lambda s: Y(s["p"][0]), WARN, 2)
+        poly(C[qi:], None, lambda s: Y(s["p"][0]), CRIT, 2)
+        if qi < len(C):
+            xq = self._x(box, C[qi]["rt"])
+            d.line((xq, top, xq, bot), fill=CRIT, width=1)
+            text(d, (xq + 6, top + 4), "probe A quarantined", font("ui", 14, 700), CRIT)
         poly(P, None, lambda s: Y(s["core"]), PORCELAIN, 4)
         # legend
         lx = x0 + 420
@@ -538,10 +558,8 @@ class Renderer:
                 ("cradle-plant", "35", "incubator model"), ("cradle-heater", "msg", "heater driver")]
         y = 160
         for name, prio, role in rows:
-            if name == "cradle-guard":
-                pid, label, col, note = None, "RUNNING", OK, ""
-            elif name == "cradle-plant":
-                pid, label, col, note = None, "RUNNING", OK, ""
+            if name in ("cradle-guard", "cradle-plant"):
+                pid, label, col, note = self.first_pids.get(name), "RUNNING", OK, ""
             else:
                 pid, label, col, note = self.proc_state(name, t)
             # pulse the dot briefly after a state change

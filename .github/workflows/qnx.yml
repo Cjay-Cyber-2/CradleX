@@ -30,6 +30,8 @@ permissions:
 
 env:
   QNX_ROOT: ${{ github.workspace }}/../qnx
+  # the Linux installer link from the QNX Software Center page on qnx.com (needs a myQNX sign-in)
+  QNX_INSTALLER_URL: https://www.qnx.com/download/download/79441/qnx-setup-2.0.4-202501021438-linux.run
   SDP: ${{ github.workspace }}/../qnx/800
 
 jobs:
@@ -69,17 +71,24 @@ jobs:
           curl -sS --fail --cookie-jar cookies.auth \
                --form-string "userlogin=${MYQNX_USER}" --form-string "password=${MYQNX_PASSWORD}" \
                -X POST https://www.qnx.com/account/login.html -o /dev/null
-          curl -sS --fail -L --cookie cookies.auth \
-               https://www.qnx.com/download/download/77351/qnx-setup-2.0.3-202408131717-linux.run \
-               -o qnx-setup-lin.run
+          # is the session signed in? (prints only yes/no, never page content with account data)
+          curl -sS -L --cookie cookies.auth https://www.qnx.com/account/index.html -o acct.html || true
+          if grep -qi 'logout' acct.html; then echo "myQNX sign-in: OK"; else echo "::warning::myQNX sign-in did not work (check the two secrets)"; fi
+          rm -f acct.html
+          curl -sS --fail -L --cookie cookies.auth "${QNX_INSTALLER_URL}" -o qnx-setup-lin.run
           rm -f cookies.auth
           ls -la qnx-setup-lin.run
-          head -c 200 qnx-setup-lin.run | grep -q '^#!' || { echo "::error::The installer download did not return the installer (login or license problem)."; exit 1; }
+          if ! head -c 200 qnx-setup-lin.run | grep -q '^#!'; then
+            echo "Download returned a web page titled: $(grep -o -i '<title>[^<]*' qnx-setup-lin.run | head -1 | sed 's/<title>//I')"
+            echo "::error::The installer download did not return the installer (login or license problem)."; exit 1
+          fi
           chmod +x qnx-setup-lin.run
           ./qnx-setup-lin.run force-override disable-auto-start agree-to-license-terms "$QNX_ROOT" > setup.log 2>&1 || { tail -5 setup.log | sed 's/password[^ ]*/password=***/Ig'; exit 1; }
           QSC="$QNX_ROOT/qnxsoftwarecenter/qnxsoftwarecenter_clt"
           echo "Syncing license keys from myQNX ..."
-          "$QSC" -syncLicenseKeys -myqnx.user="$MYQNX_USER" -myqnx.password="$MYQNX_PASSWORD" > sync.log 2>&1 || true
+          "$QSC" -syncLicenseKeys -activateAll -listLicenseKeys -myqnx.user="$MYQNX_USER" -myqnx.password="$MYQNX_PASSWORD" > sync.log 2>&1 || true
+          echo "License keys found: $(grep -ciE 'qnx.*(sdp|8\.0)|license' sync.log || true) matching lines"
+          "$QSC" -mirror -myqnx.user="$MYQNX_USER" -myqnx.password="$MYQNX_PASSWORD" > mirror.log 2>&1 || echo "::warning::mirror step returned an error"
           ls "$HOME/.qnx/license" 2>/dev/null || echo "::warning::No license folder after sync"
           echo "Installing SDP 8.0 (this takes a while the first time) ..."
           "$QSC" -mirror -cleanInstall -destination "$SDP" -installBaseline com.qnx.qnx800 \
@@ -88,7 +97,7 @@ jobs:
           # optional extras: ignore if not available to this license
           "$QSC" -mirror -destination "$SDP" -installPackage com.qnx.qnx800.target.driver.virtio \
                  -myqnx.user="$MYQNX_USER" -myqnx.password="$MYQNX_PASSWORD" > extra.log 2>&1 || echo "virtio package not installed"
-          rm -f setup.log sync.log install.log extra.log
+          rm -f setup.log sync.log mirror.log install.log extra.log
           # never keep Software Center logs or settings: they can contain credentials
           rm -rf "$HOME/.qnx/swupdate" "$HOME/.qnx/qnxsoftwarecenter" 2>/dev/null || true
           ls "$SDP"
