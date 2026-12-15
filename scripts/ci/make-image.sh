@@ -12,19 +12,25 @@ cd "$WORK"
 # files to add to the image's /data partition
 {
   for f in cradle-plant cradle-heater cradle-ctl cradle-guard cradle-hog cradle-demo.sh; do
-    echo "[uid=0 gid=0 perms=0755] /data/cradle/$f=$BIN/$f"
+    # paths here are relative to the root of the /data partition
+    echo "[uid=0 gid=0 perms=0755] cradle/$f=$BIN/$f"
   done
 } > local/snippets/data_files.custom
 
 # run the demo once the system is up; output goes to the serial console
 cat > local/snippets/post_start.custom <<'EOS'
-echo "CRADLEX: files on the target:"
-ls -la /data/cradle 2>&1
+D=""
+for d in /data/cradle /data/data/cradle /system/cradle; do
+  [ -f $d/cradle-demo.sh ] && { D=$d; break; }
+done
+echo "CRADLEX: files on the target in ${D:-(not found)}:"
+[ -n "$D" ] && ls -la $D
 echo "CRADLEX: starting demo"
-if [ -f /data/cradle/cradle-demo.sh ]; then
-  ksh /data/cradle/cradle-demo.sh /data/cradle
+if [ -n "$D" ]; then
+  ksh $D/cradle-demo.sh $D
 else
   echo "CRADLEX: demo files missing on /data"
+  ls -laR /data 2>&1 | head -40
 fi
 EOS
 
@@ -32,3 +38,4 @@ mkqnximage --type=qemu --arch=x86_64 --hostname=cradlex --build > mkqnximage.log
   echo "mkqnximage failed:"; tail -40 mkqnximage.log; exit 1; }
 tail -5 mkqnximage.log
 ls -la output
+echo "CradleX entries in the generated build files:"; grep -rh cradle output/build 2>/dev/null | head -8 || true

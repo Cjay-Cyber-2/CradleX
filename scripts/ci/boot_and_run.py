@@ -39,8 +39,6 @@ def qemu_cmds():
     if kvm:
         variants += [
             ["-enable-kvm", "-cpu", "host,-pku,-la57,-avx512f"],
-            ["-enable-kvm", "-machine", "q35", "-cpu", "host"],
-            ["-enable-kvm", "-cpu", "kvm64,+ssse3,+sse4.1,+sse4.2,+popcnt,+x2apic,+invtsc"],
         ]
     variants.append(["-cpu", "max"])  # plain emulation, slower
     return [base[:1] + v + base[1:] for v in variants]
