@@ -137,6 +137,23 @@ python3 scripts/ci/boot_and_run.py ~/cradlex-image demo-run.log
 python3 tools/render_video.py demo-run.log cradlex-demo.mp4   # the dashboard video
 ```
 
+The narrated demo video (`media/cradlex-demo.mp4`) is drawn by
+`tools/render_v2.py` from the same run log. Its voiceover is made with the open
+Kokoro text-to-speech model (`tools/voice/`, run by `.github/workflows/voice.yml`
+on the `voice-build` branch), and its music is synthesised from scratch by
+`tools/music.py`, so the video uses no third-party audio:
+
+```sh
+python3 tools/music.py music.wav 200
+python3 tools/render_v2.py demo-run.log VOICE_DIR music.wav cradlex-demo.mp4
+```
+
+Figures quoted in the video: newborn deaths in Nigeria, 39 per 1,000 live
+births in 2024 (UN IGME, via UNICEF data); 2.3 million newborn deaths worldwide
+in 2024, about 6,200 a day (UNICEF); only 40% of health facilities in
+sub-Saharan Africa have reliable electricity (WHO fact sheet, *Electricity in
+health-care facilities*, national surveys 2015 to 2022).
+
 `mkqnximage --run` uses QEMU with bridge networking, so the host needs
 `qemu-system-x86` and `bridge-utils` (`brctl`).
 

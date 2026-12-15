@@ -1,0 +1,20 @@
+[
+ ["s1", "In Nigeria, thirty-nine of every thousand babies die before they are one month old."],
+ ["s2", "Around the world, that is six thousand two hundred newborns lost, every single day."],
+ ["s3", "Many are born too soon. Too small to keep themselves warm."],
+ ["s4", "An incubator can hold them. But across sub-Saharan Africa, only four in ten health facilities have reliable electricity."],
+ ["s5", "When the power fails, when a sensor lies, when software crashes, care must not stop."],
+ ["logo", "This is Cradle X. Because every beginning matters."],
+ ["arch", "Cradle X is a real-time safety controller for newborn incubators, built on Q-N-X eight point oh. Every part runs as its own protected process, and a guard watches over them all, ready to bring any one of them back."],
+ ["d0", "Here it is, running on real Q-N-X eight point oh. The controller keeps the baby's skin at thirty-six point five degrees."],
+ ["d1", "The mains power fails. Cradle X moves to battery, protects the heater, and predicts how long the battery will last."],
+ ["d2", "The generator comes on. Normal care resumes, and the battery recharges."],
+ ["d3", "Now a temperature probe slowly starts to lie. Cradle X notices, sets it aside, and trusts the good one."],
+ ["d4", "We crash the heater driver. It is back in twenty-one milliseconds."],
+ ["d5", "We flood the processor with busy work. The control loop never misses a single deadline."],
+ ["d6", "Then we crash the controller itself. It returns in twenty-six milliseconds, and carries on exactly where it left off."],
+ ["score", "Four thousand six hundred and eight control cycles. Zero missed deadlines. And the baby stayed warm, right at thirty-seven degrees, the whole time."],
+ ["c1", "Technology like this can help a nurse in Kano, in Lagos, or in Calabar, keep a newborn warm through the night."],
+ ["c2", "Today it is a research prototype, not a medical device. But it was engineered in Nigeria, to protect the next generation."],
+ ["c3", "Cradle X. When power fails, care continues."]
+]
