@@ -24,19 +24,26 @@ timeout = float(sys.argv[3]) if len(sys.argv) > 3 else 600.0
 END = "### CRADLEX DEMO END"
 
 
-def qemu_cmd():
-    """Our own QEMU command line, used if `mkqnximage --run` cannot start."""
-    disks = sorted(glob.glob(os.path.join(work, "output", "*.vmdk")) +
-                   glob.glob(os.path.join(work, "output", "*.img")) +
-                   glob.glob(os.path.join(work, "output", "disk*")))
+def qemu_cmds():
+    """Our own QEMU command lines, tried in turn if `mkqnximage --run` cannot start.
+    The QNX 8.0 kernel can stop early on some host CPU feature sets, so a few CPU models are tried."""
+    disks = sorted(glob.glob(os.path.join(work, "output", "disk-qemu")) +
+                   glob.glob(os.path.join(work, "output", "*.img")))
     if not disks:
-        return None
-    cmd = ["qemu-system-x86_64", "-smp", "2", "-m", "1024", "-nographic",
-           "-serial", "mon:stdio", "-drive", f"file={disks[0]},if=ide",
-           "-nic", "user,model=virtio-net-pci"]
-    if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.W_OK):
-        cmd[1:1] = ["-enable-kvm", "-cpu", "host"]
-    return cmd
+        return []
+    base = ["qemu-system-x86_64", "-smp", "2", "-m", "1024", "-nographic",
+            "-serial", "mon:stdio", "-drive", f"file={disks[0]},if=ide,format=raw",
+            "-nic", "user,model=virtio-net-pci"]
+    kvm = os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.W_OK)
+    variants = []
+    if kvm:
+        variants += [
+            ["-enable-kvm", "-cpu", "host,-pku,-la57,-avx512f"],
+            ["-enable-kvm", "-machine", "q35", "-cpu", "host"],
+            ["-enable-kvm", "-cpu", "kvm64,+ssse3,+sse4.1,+sse4.2,+popcnt,+x2apic,+invtsc"],
+        ]
+    variants.append(["-cpu", "max"])  # plain emulation, slower
+    return [base[:1] + v + base[1:] for v in variants]
 
 
 def run(cmd, out, tsv):
@@ -51,6 +58,7 @@ def run(cmd, out, tsv):
     pending_pw = None
     saw_end = False
     last_line_t = t0
+    crashed_t = None
 
     def send(s):
         os.write(master, s.encode())
@@ -78,6 +86,8 @@ def run(cmd, out, tsv):
                     started = True
                 if END in line:
                     saw_end = True
+                if line.startswith("Shutdown[") and not started:
+                    crashed_t = now
             tail = buf.decode("utf-8", "replace")
             # interactive fallback: the demo did not start by itself
             if not started and re.search(r"login:\s*$", tail):
@@ -101,8 +111,12 @@ def run(cmd, out, tsv):
             break
         if p.poll() is not None:
             break
-        if time.time() - last_line_t > 120:
-            print("no console output for 120 s, giving up", flush=True)
+        if crashed_t and time.time() - crashed_t > 8:
+            print("QNX kernel stopped during boot on this QEMU setup", flush=True)
+            break
+        quiet = 120 if started else 75
+        if time.time() - last_line_t > quiet:
+            print(f"no console output for {quiet} s, giving up", flush=True)
             break
     try:
         p.terminate()
@@ -117,11 +131,10 @@ with open(log_path, "w") as out, open(log_path + ".tsv", "w") as tsv:
     attempts = []
     if shutil.which("mkqnximage"):
         attempts.append(["mkqnximage", "--run"])
-    own = qemu_cmd()
-    if own:
-        attempts.append(own)
+    attempts += qemu_cmds()
     ok = False
-    for cmd in attempts:
+    for n, cmd in enumerate(attempts, 1):
+        out.write(f"### BOOT ATTEMPT {n}\n")
         ok, took = run(cmd, out, tsv)
         print(f"attempt finished after {took:.0f} s, demo complete: {ok}", flush=True)
         if ok:
