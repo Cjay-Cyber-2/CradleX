@@ -206,6 +206,7 @@ int main(void)
         if (jit < 0) jit = -jit;
         st.jitter_last_us = jit;
         if (k > 5 && jit > st.jitter_max_us) st.jitter_max_us = jit;
+        if (jit > st.jitter_win_us) st.jitter_win_us = jit;
 
         /* 1. sense */
         sensor_frame_t s;
@@ -252,6 +253,7 @@ int main(void)
         double t1 = now_s();
         double exec = (t1 - t0) * 1e6;
         if (k > 5 && exec > st.exec_max_us) st.exec_max_us = exec;
+        if (exec > st.exec_win_us) st.exec_win_us = exec;
         if (t1 > ideal + period) st.misses++;
         st.loops++;
         st.rt = t1;
@@ -275,6 +277,8 @@ int main(void)
         if (new_event || k % 5 == 0) {
             tele_ctl(line, sizeof line, &o, &s, &st);
             lineq_put(line);
+            st.jitter_win_us = 0;
+            st.exec_win_us = 0;
         }
     }
 }

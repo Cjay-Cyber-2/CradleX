@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write   # only to publish the run log to the ci-results branch
 
 env:
   QNX_ROOT: ${{ github.workspace }}/../qnx
@@ -38,6 +38,9 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
+
+      - name: Prepare log folder
+        run: mkdir -p out && echo "run ${{ github.run_id }} commit ${{ github.sha }}" > out/ci.log
 
       - name: Restore QNX SDP 8.0 from cache
         id: sdp-cache
@@ -54,6 +57,8 @@ jobs:
           MYQNX_USER: ${{ secrets.MYQNX_USER }}
           MYQNX_PASSWORD: ${{ secrets.MYQNX_PASSWORD }}
         run: |
+          exec > >(tee -a "$GITHUB_WORKSPACE/out/ci.log") 2>&1
+          echo "=== STEP: $GITHUB_ACTION"
           set -eu
           if [ -z "${MYQNX_USER}" ] || [ -z "${MYQNX_PASSWORD}" ]; then
             echo "::error::Add the MYQNX_USER and MYQNX_PASSWORD repository secrets first."; exit 1
@@ -100,6 +105,8 @@ jobs:
 
       - name: Build CradleX with qcc (QNX 8.0, x86_64)
         run: |
+          exec > >(tee -a "$GITHUB_WORKSPACE/out/ci.log") 2>&1
+          echo "=== STEP: $GITHUB_ACTION"
           set -eu
           source "$SDP/qnxsdp-env.sh" > /dev/null
           qcc -V 2>&1 | head -5 || true
@@ -110,6 +117,8 @@ jobs:
       - name: Also build for aarch64le (Raspberry Pi 4 / ARM boards)
         continue-on-error: true
         run: |
+          exec > >(tee -a "$GITHUB_WORKSPACE/out/ci.log") 2>&1
+          echo "=== STEP: $GITHUB_ACTION"
           source "$SDP/qnxsdp-env.sh" > /dev/null
           make -f Makefile.qnx ARCH=aarch64le && file build/qnx-aarch64le/cradle-ctl
 
@@ -117,6 +126,8 @@ jobs:
         if: ${{ github.event_name == 'push' || inputs.explore }}
         continue-on-error: true
         run: |
+          exec > >(tee -a "$GITHUB_WORKSPACE/out/ci.log") 2>&1
+          echo "=== STEP: $GITHUB_ACTION"
           source "$SDP/qnxsdp-env.sh" > /dev/null
           which mkqnximage
           mkqnximage --help 2>&1 | head -150
@@ -127,6 +138,8 @@ jobs:
 
       - name: Install QEMU and enable KVM
         run: |
+          exec > >(tee -a "$GITHUB_WORKSPACE/out/ci.log") 2>&1
+          echo "=== STEP: $GITHUB_ACTION"
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-x86 > /dev/null
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -136,18 +149,36 @@ jobs:
 
       - name: Build the QNX 8.0 QEMU image with CradleX inside
         run: |
+          exec > >(tee -a "$GITHUB_WORKSPACE/out/ci.log") 2>&1
+          echo "=== STEP: $GITHUB_ACTION"
           set -eu
           source "$SDP/qnxsdp-env.sh" > /dev/null
           bash scripts/ci/make-image.sh build/qnx-x86_64 "$RUNNER_TEMP/image"
 
       - name: Boot QNX 8.0 in QEMU and run the demo
         run: |
+          exec > >(tee -a "$GITHUB_WORKSPACE/out/ci.log") 2>&1
+          echo "=== STEP: $GITHUB_ACTION"
           set -eu
           source "$SDP/qnxsdp-env.sh" > /dev/null
           mkdir -p out
           python3 scripts/ci/boot_and_run.py "$RUNNER_TEMP/image" out/demo-run.log
           grep -c '^@C' out/demo-run.log
           grep -E '^\[|^###|^@G' out/demo-run.log | head -120
+
+      - name: Publish the logs to the ci-results branch
+        if: always()
+        run: |
+          set -eu
+          mkdir -p /tmp/res && cp -r out/. /tmp/res/ 2>/dev/null || true
+          ls build/qnx-x86_64 > /tmp/res/binaries.txt 2>/dev/null || true
+          cd /tmp/res
+          git init -q -b ci-results
+          git config user.name "cradlex-ci"
+          git config user.email "cradlex-ci@users.noreply.github.com"
+          git add -A
+          git commit -q -m "CI results for ${{ github.sha }} (run ${{ github.run_id }}, ${{ job.status }})"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" ci-results
 
       - name: Upload the run log and binaries
         if: always()

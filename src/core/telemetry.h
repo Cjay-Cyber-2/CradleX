@@ -17,9 +17,11 @@ typedef struct {
     unsigned long heater_reconnects;
     int      pid;             /* controller process id                         */
     int      heater_pid;      /* heater driver that answered last              */
-    int      resumed;         /* 1 = this controller resumed from a checkpoint */
+    int      resumed;
+    double   jitter_win_us;   /* worst jitter since the previous telemetry line */
+    double   exec_win_us;     /* worst cycle time since the previous line       */         /* 1 = this controller resumed from a checkpoint */
 } rt_stats_t;
 
 int tele_ctl(char *buf, size_t n, const ctl_out_t *o, const sensor_frame_t *s, const rt_stats_t *r);
-int tele_plant(char *buf, size_t n, double rt, const truth_t *t, int wd);
+int tele_plant(char *buf, size_t n, double rt, const truth_t *t, int wd, double heater_gap_ms);
 #endif

@@ -36,6 +36,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static double          last_heater_refresh;   /* monotonic seconds */
 static int             wd_tripped;
 static unsigned long   wd_trips;
+static double          heater_gap_win_ms;     /* longest refresh gap since last @P */
 
 static double now_s(void)
 {
@@ -69,13 +70,17 @@ static void *physics(void *arg)
         plant_heater_watchdog(plant, trip);
         plant_step(plant, PLANT_PERIOD_US / 1e6 * TIME_SCALE);
         plant_truth(plant, &tr);
+        double hg = heater_gap_win_ms;
+        double open_gap = (t - last_heater_refresh) * 1000.0;   /* a gap still in progress */
+        if (open_gap > hg) hg = open_gap;
+        if (k % 25 == 24) heater_gap_win_ms = 0;
         pthread_mutex_unlock(&lock);
 
         if (changed)
             lineq_put(trip ? "[plant] HEATER WATCHDOG: no heater refresh for 300 ms -> heater forced OFF (fail-safe)\n"
                            : "[plant] heater watchdog clear: heater commands flowing again\n");
         if (++k % 25 == 0) {                       /* 4 Hz ground-truth line */
-            tele_plant(line, sizeof line, t, &tr, trip);
+            tele_plant(line, sizeof line, t, &tr, trip, hg);
             lineq_put(line);
         }
     }
@@ -106,7 +111,10 @@ static int hw_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
         memcpy(&w, data, sizeof w);
         pthread_mutex_lock(&lock);
         plant_set_heater(plant, w);
-        last_heater_refresh = now_s();
+        double tnow = now_s();
+        double gap = (tnow - last_heater_refresh) * 1000.0;
+        if (gap > heater_gap_win_ms) heater_gap_win_ms = gap;
+        last_heater_refresh = tnow;
         pthread_mutex_unlock(&lock);
         break;
     }
