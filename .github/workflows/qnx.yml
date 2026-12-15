@@ -65,6 +65,8 @@ jobs:
           if [ -z "${MYQNX_USER}" ] || [ -z "${MYQNX_PASSWORD}" ]; then
             echo "::error::Add the MYQNX_USER and MYQNX_PASSWORD repository secrets first."; exit 1
           fi
+          # GitHub's Linux runners can stall on the QNX download server's TLS handshake; a smaller MTU avoids it
+          dev=$(ip route show default | awk '{print $5; exit}'); sudo ip link set dev "$dev" mtu 1400 || true
           mkdir -p "$QNX_ROOT" "$HOME/.qnx"
           cd "$QNX_ROOT"
           # log in to myQNX and fetch the QNX Software Center installer

@@ -10,18 +10,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [ubuntu-24.04, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - name: reach QNX servers
         shell: bash
         run: |
+          for mtu in default 1400 1280; do
+          if [ "$mtu" != default ]; then dev=$(ip route show default | awk '{print $5; exit}'); sudo ip link set dev "$dev" mtu $mtu; fi
           for h in www.qnx.com support7.qnx.com; do
             echo "== $h"
             (nslookup $h || true) 2>&1 | tail -4
             for p in https http; do
               r=$(curl -s -o /dev/null -w "%{http_code} %{remote_ip} %{time_total}s" -4 --connect-timeout 20 $p://$h/ 2>&1) || r="FAILED $r"
-              echo "::notice::${{ matrix.os }} $h $p: $r"
+              echo "::notice::${{ matrix.os }} mtu=$mtu $h $p: $r"
             done
+          done
           done
