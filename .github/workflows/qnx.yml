@@ -75,7 +75,12 @@ jobs:
           curl -sS -L --cookie cookies.auth https://www.qnx.com/account/index.html -o acct.html || true
           if grep -qi 'logout' acct.html; then echo "myQNX sign-in: OK"; else echo "::warning::myQNX sign-in did not work (check the two secrets)"; fi
           rm -f acct.html
-          curl -sS --fail -L --cookie cookies.auth "${QNX_INSTALLER_URL}" -o qnx-setup-lin.run
+          ok=0
+          for n in 1 2 3 4 5 6; do
+            if curl -sS --fail -L --connect-timeout 90 --max-time 1200 --cookie cookies.auth "${QNX_INSTALLER_URL}" -o qnx-setup-lin.run; then ok=1; break; fi
+            echo "download try $n failed, retrying in $((n*20)) s"; sleep $((n*20))
+          done
+          [ "$ok" = 1 ] || { echo "::error::Could not reach the QNX download server"; exit 1; }
           rm -f cookies.auth
           ls -la qnx-setup-lin.run
           if ! head -c 200 qnx-setup-lin.run | grep -q '^#!'; then
