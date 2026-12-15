@@ -90,7 +90,7 @@ jobs:
             echo "::error::The installer download did not return the installer (login or license problem)."; exit 1
           fi
           chmod +x qnx-setup-lin.run
-          ./qnx-setup-lin.run force-override disable-auto-start agree-to-license-terms "$QNX_ROOT" > setup.log 2>&1 || { tail -5 setup.log | sed 's/password[^ ]*/password=***/Ig'; exit 1; }
+          ./qnx-setup-lin.run force-override disable-auto-start agree-to-license-terms "$QNX_ROOT" > setup.log 2>&1 || { tail -5 setup.log | sed 's/password[^ ]*/password=***/Ig' | sed -E 's/[A-Z0-9]{4}(-[A-Z0-9]{4}){4}/[license key hidden]/g'; exit 1; }
           QSC="$QNX_ROOT/qnxsoftwarecenter/qnxsoftwarecenter_clt"
           echo "Syncing license keys from myQNX ..."
           "$QSC" -syncLicenseKeys -activateAll -listLicenseKeys -myqnx.user="$MYQNX_USER" -myqnx.password="$MYQNX_PASSWORD" > sync.log 2>&1 || true
@@ -100,7 +100,9 @@ jobs:
           echo "Installing SDP 8.0 (this takes a while the first time) ..."
           "$QSC" -mirror -cleanInstall -destination "$SDP" -installBaseline com.qnx.qnx800 \
                  -myqnx.user="$MYQNX_USER" -myqnx.password="$MYQNX_PASSWORD" > install.log 2>&1 || {
-            echo "::error::SDP install failed"; grep -iE 'error|license|denied|fail' install.log | grep -viE 'password' | tail -25; exit 1; }
+            echo "::error::SDP install failed"; grep -iE 'error|license|denied|fail' install.log | grep -viE 'password' | sed -E 's/[A-Z0-9]{4}(-[A-Z0-9]{4}){4}/[license key hidden]/g' | tail -25
+            echo "::error::If the message says the key is not activated, this license has used up its activations: free one at https://www.qnx.com/account/product_de-activation.html"
+            exit 1; }
           # optional extras: ignore if not available to this license
           "$QSC" -mirror -destination "$SDP" -installPackage com.qnx.qnx800.target.driver.virtio \
                  -myqnx.user="$MYQNX_USER" -myqnx.password="$MYQNX_PASSWORD" > extra.log 2>&1 || echo "virtio package not installed"
