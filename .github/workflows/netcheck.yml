@@ -1,0 +1,26 @@
+name: qnx-netcheck
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/netcheck.yml']
+permissions:
+  contents: read
+jobs:
+  net:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: reach QNX servers
+        shell: bash
+        run: |
+          for h in www.qnx.com support7.qnx.com; do
+            echo "== $h"
+            (nslookup $h || true) 2>&1 | tail -4
+            for p in https http; do
+              curl -s -o /dev/null -w "$p ipv4: %{http_code} %{remote_ip} %{time_total}s\n" -4 --connect-timeout 20 $p://$h/ || echo "$p ipv4 failed"
+            done
+          done
