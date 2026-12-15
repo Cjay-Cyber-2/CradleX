@@ -21,6 +21,7 @@ jobs:
             echo "== $h"
             (nslookup $h || true) 2>&1 | tail -4
             for p in https http; do
-              curl -s -o /dev/null -w "$p ipv4: %{http_code} %{remote_ip} %{time_total}s\n" -4 --connect-timeout 20 $p://$h/ || echo "$p ipv4 failed"
+              r=$(curl -s -o /dev/null -w "%{http_code} %{remote_ip} %{time_total}s" -4 --connect-timeout 20 $p://$h/ 2>&1) || r="FAILED $r"
+              echo "::notice::${{ matrix.os }} $h $p: $r"
             done
           done
