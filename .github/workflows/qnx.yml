@@ -1,0 +1,160 @@
+# Builds CradleX with the QNX SDP 8.0 toolchain, builds a QNX 8.0 x86_64
+# QEMU image containing it, boots that image (with KVM) and runs the
+# resilience demo on the real QNX 8.0 target. The console log of the run is
+# kept as an artifact; the video is drawn from that log.
+#
+# Needs two repository secrets: MYQNX_USER and MYQNX_PASSWORD (a myQNX
+# account with a QNX Everywhere / SDP 8.0 license).
+#
+# There is deliberately no pull_request trigger: secrets and the cached SDP
+# are never exposed to forks.
+name: qnx-build-and-run
+
+on:
+  workflow_dispatch:
+    inputs:
+      explore:
+        description: "Print extra mkqnximage diagnostics"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**.md", "media/**"]
+
+concurrency:
+  group: qnx-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  QNX_ROOT: ${{ github.workspace }}/../qnx
+  SDP: ${{ github.workspace }}/../qnx/800
+
+jobs:
+  qnx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore QNX SDP 8.0 from cache
+        id: sdp-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ github.workspace }}/../qnx/800
+            ~/.qnx/license
+          key: qnx-sdp800-x86_64-v1
+
+      - name: Install QNX Software Center and SDP 8.0
+        if: steps.sdp-cache.outputs.cache-hit != 'true'
+        env:
+          MYQNX_USER: ${{ secrets.MYQNX_USER }}
+          MYQNX_PASSWORD: ${{ secrets.MYQNX_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "${MYQNX_USER}" ] || [ -z "${MYQNX_PASSWORD}" ]; then
+            echo "::error::Add the MYQNX_USER and MYQNX_PASSWORD repository secrets first."; exit 1
+          fi
+          mkdir -p "$QNX_ROOT" "$HOME/.qnx"
+          cd "$QNX_ROOT"
+          # log in to myQNX and fetch the QNX Software Center installer
+          curl -sS --fail --cookie-jar cookies.auth \
+               --form-string "userlogin=${MYQNX_USER}" --form-string "password=${MYQNX_PASSWORD}" \
+               -X POST https://www.qnx.com/account/login.html -o /dev/null
+          curl -sS --fail -L --cookie cookies.auth \
+               https://www.qnx.com/download/download/77351/qnx-setup-2.0.3-202408131717-linux.run \
+               -o qnx-setup-lin.run
+          rm -f cookies.auth
+          ls -la qnx-setup-lin.run
+          head -c 200 qnx-setup-lin.run | grep -q '^#!' || { echo "::error::The installer download did not return the installer (login or license problem)."; exit 1; }
+          chmod +x qnx-setup-lin.run
+          ./qnx-setup-lin.run force-override disable-auto-start agree-to-license-terms "$QNX_ROOT" > setup.log 2>&1 || { tail -5 setup.log | sed 's/password[^ ]*/password=***/Ig'; exit 1; }
+          QSC="$QNX_ROOT/qnxsoftwarecenter/qnxsoftwarecenter_clt"
+          echo "Syncing license keys from myQNX ..."
+          "$QSC" -syncLicenseKeys -myqnx.user="$MYQNX_USER" -myqnx.password="$MYQNX_PASSWORD" > sync.log 2>&1 || true
+          ls "$HOME/.qnx/license" 2>/dev/null || echo "::warning::No license folder after sync"
+          echo "Installing SDP 8.0 (this takes a while the first time) ..."
+          "$QSC" -mirror -cleanInstall -destination "$SDP" -installBaseline com.qnx.qnx800 \
+                 -myqnx.user="$MYQNX_USER" -myqnx.password="$MYQNX_PASSWORD" > install.log 2>&1 || {
+            echo "::error::SDP install failed"; grep -iE 'error|license|denied|fail' install.log | grep -viE 'password' | tail -25; exit 1; }
+          # optional extras: ignore if not available to this license
+          "$QSC" -mirror -destination "$SDP" -installPackage com.qnx.qnx800.target.driver.virtio \
+                 -myqnx.user="$MYQNX_USER" -myqnx.password="$MYQNX_PASSWORD" > extra.log 2>&1 || echo "virtio package not installed"
+          rm -f setup.log sync.log install.log extra.log
+          # never keep Software Center logs or settings: they can contain credentials
+          rm -rf "$HOME/.qnx/swupdate" "$HOME/.qnx/qnxsoftwarecenter" 2>/dev/null || true
+          ls "$SDP"
+          du -sh "$SDP"
+
+      - name: Save QNX SDP 8.0 to cache
+        if: steps.sdp-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ github.workspace }}/../qnx/800
+            ~/.qnx/license
+          key: qnx-sdp800-x86_64-v1
+
+      - name: Build CradleX with qcc (QNX 8.0, x86_64)
+        run: |
+          set -eu
+          source "$SDP/qnxsdp-env.sh" > /dev/null
+          qcc -V 2>&1 | head -5 || true
+          make -f Makefile.qnx ARCH=x86_64
+          file build/qnx-x86_64/* || true
+          ls -la build/qnx-x86_64
+
+      - name: Also build for aarch64le (Raspberry Pi 4 / ARM boards)
+        continue-on-error: true
+        run: |
+          source "$SDP/qnxsdp-env.sh" > /dev/null
+          make -f Makefile.qnx ARCH=aarch64le && file build/qnx-aarch64le/cradle-ctl
+
+      - name: mkqnximage diagnostics
+        if: ${{ github.event_name == 'push' || inputs.explore }}
+        continue-on-error: true
+        run: |
+          source "$SDP/qnxsdp-env.sh" > /dev/null
+          which mkqnximage
+          mkqnximage --help 2>&1 | head -150
+          mkdir -p /tmp/probe && cd /tmp/probe
+          mkqnximage --type=qemu --arch=x86_64 --build > build.log 2>&1; echo "exit $?"; tail -30 build.log
+          find . -maxdepth 3 | head -80
+          grep -rn "qemu-system\|-serial\|-nographic\|-kernel\|-drive\|-netdev" output/ local/ 2>/dev/null | head -40
+
+      - name: Install QEMU and enable KVM
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 > /dev/null
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm || echo "no KVM: QEMU will be slower (TCG)"
+
+      - name: Build the QNX 8.0 QEMU image with CradleX inside
+        run: |
+          set -eu
+          source "$SDP/qnxsdp-env.sh" > /dev/null
+          bash scripts/ci/make-image.sh build/qnx-x86_64 "$RUNNER_TEMP/image"
+
+      - name: Boot QNX 8.0 in QEMU and run the demo
+        run: |
+          set -eu
+          source "$SDP/qnxsdp-env.sh" > /dev/null
+          mkdir -p out
+          python3 scripts/ci/boot_and_run.py "$RUNNER_TEMP/image" out/demo-run.log
+          grep -c '^@C' out/demo-run.log
+          grep -E '^\[|^###|^@G' out/demo-run.log | head -120
+
+      - name: Upload the run log and binaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cradlex-qnx-run
+          path: |
+            out/
+            build/qnx-*/
+          if-no-files-found: warn

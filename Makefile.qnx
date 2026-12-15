@@ -1,0 +1,38 @@
+# Build CradleX for QNX 8.0 with the QNX SDP toolchain (qcc).
+#   source ~/qnx800/qnxsdp-env.sh
+#   make -f Makefile.qnx            # x86_64 (QEMU / PC)
+#   make -f Makefile.qnx ARCH=aarch64le   # Raspberry Pi 4 / ARM boards
+# SPDX-License-Identifier: Apache-2.0
+ARCH   ?= x86_64
+CC      = qcc -Vgcc_nto$(ARCH)
+CFLAGS ?= -O2 -Wall -std=gnu11
+OUT     = build/qnx-$(ARCH)
+CORE    = src/core/plant.c src/core/control.c src/core/sentinel.c src/core/telemetry.c
+HDRS    = src/core/*.h src/qnx/*.h
+
+BINS = $(OUT)/cradle-plant $(OUT)/cradle-heater $(OUT)/cradle-ctl $(OUT)/cradle-guard $(OUT)/cradle-hog
+
+all: $(BINS)
+	cp scripts/cradle-demo.sh $(OUT)/
+
+$(OUT):
+	mkdir -p $@
+
+$(OUT)/cradle-plant: $(CORE) src/qnx/plant_main.c src/qnx/lineq.c $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $(CORE) src/qnx/plant_main.c src/qnx/lineq.c -lm
+
+$(OUT)/cradle-heater: src/qnx/heater_main.c $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ src/qnx/heater_main.c
+
+$(OUT)/cradle-ctl: $(CORE) src/qnx/ctl_main.c src/qnx/lineq.c $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $(CORE) src/qnx/ctl_main.c src/qnx/lineq.c -lm -lslog2
+
+$(OUT)/cradle-guard: src/qnx/guard_main.c $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ src/qnx/guard_main.c
+
+$(OUT)/cradle-hog: src/qnx/hog.c $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ src/qnx/hog.c
+
+clean:
+	rm -rf build/qnx-*
+.PHONY: all clean
