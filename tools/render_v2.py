@@ -119,6 +119,7 @@ class Video:
         self.logo = rv.make_logo()
         self.mark = svg_image("cradlex-mark-light.svg", 76)
         self.mark_big = svg_image("cradlex-mark.svg", 300)
+        self.final_fade = True
         self.build()
 
     # timeline: list of segments (name, duration, renderer, payload); narration cues
@@ -180,7 +181,7 @@ class Video:
                     img = Image.blend(self.render(i - 1, prv[2] + lt), img, k)
                 if i == 0:
                     img = Image.blend(Image.new("RGB", (W, H), (0, 0, 0)), img, eio(lt / 1.0))
-                if i == len(segs) - 1:
+                if i == len(segs) - 1 and self.final_fade:
                     img = Image.blend(Image.new("RGB", (W, H), (0, 0, 0)), img, 1 - eio((lt - (dur - 1.2)) / 1.2))
                 return img
         return Image.new("RGB", (W, H))
@@ -540,9 +541,10 @@ def read_wav_48k(path):
     return np.frombuffer(raw, dtype=np.float32)
 
 
-def make_audio(video, voice_dir, music_path, out_wav):
+def make_audio(video, voice_dir, music_path, out_wav, outro=None, total=None):
     SR = 48000
-    n = int((video.total + 0.5) * SR)
+    total = total or video.total
+    n = int((total + 0.5) * SR)
     voice = np.zeros(n, np.float32)
     active = np.zeros(n, np.float32)
     for key, at in video.cues:
@@ -552,6 +554,17 @@ def make_audio(video, voice_dir, music_path, out_wav):
         m = min(len(v), n - i)
         voice[i:i + m] += v[:m]
         active[max(0, i - int(0.3 * SR)):i + m + int(0.5 * SR)] = 1
+    if outro:
+        path, at = outro
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=9",
+                              "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"], capture_output=True, check=True).stdout
+        v = np.frombuffer(raw, dtype=np.float32)
+        v = v / (np.max(np.abs(v)) + 1e-9) * 0.86
+        i = int(at * SR)
+        m = min(len(v), n - i)
+        ramp = np.minimum(np.arange(m) / (0.4 * SR), 1.0).astype(np.float32)   # no click at the cut
+        voice[i:i + m] += v[:m] * ramp
+        active[i:i + m] = 1
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", music_path, "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"],
                          capture_output=True, check=True).stdout
     mus = np.frombuffer(raw, dtype=np.float32).reshape(-1, 2)[:n].copy()
@@ -564,7 +577,7 @@ def make_audio(video, voice_dir, music_path, out_wav):
     env = np.convolve(active, kern, mode="same")
     gain = 0.40 - 0.24 * env
     tt = np.arange(n) / SR
-    gain *= np.clip((video.total - tt) / 3.0, 0, 1)        # fade out at the very end
+    gain *= np.clip((total - tt) / 3.0, 0, 1)        # fade out at the very end
     mus *= gain[:, None]
     out = mus + voice[:, None]
     out /= max(1.0, np.max(np.abs(out)) / 0.95)
@@ -576,13 +589,28 @@ def make_audio(video, voice_dir, music_path, out_wav):
         w.writeframes(pcm.tobytes())
 
 
+def lower_third(name, role, path):
+    """A quiet name caption for the presenter clip (transparent PNG, full frame)."""
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if name:
+        d = ImageDraw.Draw(img)
+        fn, fr = font("brand", 54, 800), font("ui", 32, 600)
+        w = max(d.textlength(name, font=fn), d.textlength(role, font=fr)) + 90
+        d.rounded_rectangle((80, 860, 80 + w, 1010), 26, fill=(0x21, 0x1C, 0x26, 215))
+        d.rectangle((80, 884, 88, 986), fill=(*TERRA, 255))
+        d.text((118, 878), name, font=fn, fill=(*PORCELAIN, 255))
+        d.text((118, 950), role, font=fr, fill=(*LAVENDER, 255))
+    img.save(path)
+
+
 # ---------------------------------------------------------------- render
 _V = None
 
 
-def _init(log, voice_dir):
+def _init(log, voice_dir, final_fade=True):
     global _V
     _V = Video(log, voice_dir)
+    _V.final_fade = final_fade
 
 
 def _chunk(args):
@@ -605,6 +633,9 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--still", type=float, nargs="*")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
+    ap.add_argument("--outro", help="a clip of the presenter, added after the end card with a crossfade")
+    ap.add_argument("--outro-name", default="", help="name for the lower-third caption on the outro clip")
+    ap.add_argument("--outro-role", default="Creator of CradleX · Nigeria")
     a = ap.parse_args()
     v = Video(a.log, a.voice)
     print(f"video {v.total:.1f} s", file=sys.stderr)
@@ -617,21 +648,57 @@ def main():
         return
     tmp = tempfile.mkdtemp(prefix="cx2-")
     wav = os.path.join(tmp, "audio.wav")
-    make_audio(v, a.voice, a.music, wav)
+    XF = 1.0
+    if a.outro:
+        cdur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", a.outro],
+                                    capture_output=True, text=True, check=True).stdout.strip())
+        total = v.total + cdur - XF
+        print(f"outro {cdur:.1f} s, final {total:.1f} s", file=sys.stderr)
+        make_audio(v, a.voice, a.music, wav, (a.outro, v.total - XF), total)
+    else:
+        make_audio(v, a.voice, a.music, wav)
     n = int(v.total * FPS)
     parts = []
     step = math.ceil(n / (a.jobs * 3))
     for k, i0 in enumerate(range(0, n, step)):
         parts.append((i0, min(n, i0 + step), os.path.join(tmp, f"p{k:03d}.mp4")))
-    with Pool(a.jobs, initializer=_init, initargs=(a.log, a.voice)) as pool:
+    with Pool(a.jobs, initializer=_init, initargs=(a.log, a.voice, not a.outro)) as pool:
         for p in pool.imap(_chunk, parts):
             print("  done", os.path.basename(p), file=sys.stderr)
     lst = os.path.join(tmp, "list.txt")
     with open(lst, "w") as f:
         for _, _, p in parts:
             f.write(f"file '{p}'\n")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst, "-i", wav,
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", a.out], check=True)
+    if not a.outro:
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst, "-i", wav,
+                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", a.out], check=True)
+    else:
+        main_mp4 = os.path.join(tmp, "main.mp4")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", main_mp4], check=True)
+        wh = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:stream_side_data=rotation",
+                             "-of", "json", a.outro], capture_output=True, text=True, check=True).stdout
+        info = json.loads(wh)["streams"][0]
+        cw, ch = info["width"], info["height"]
+        rot = 0
+        for sd in info.get("side_data_list", []):
+            rot = abs(int(sd.get("rotation", 0)))
+        portrait = (ch > cw) != (rot in (90, 270))
+        if portrait:   # a portrait phone clip: centred, over a soft blurred copy of itself
+            cl = ("[1:v]fps=30,split[a][b];[a]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,"
+                  "boxblur=40:2,eq=brightness=-0.08[bg];[b]scale=-2:1080[fg];[bg][fg]overlay=(W-w)/2:0,settb=AVTB,setsar=1,format=yuv420p[c]")
+        else:
+            cl = "[1:v]fps=30,scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,settb=AVTB,setsar=1,format=yuv420p[c]"
+        lt_png = os.path.join(tmp, "lowerthird.png")
+        lower_third(a.outro_name, a.outro_role, lt_png)
+        t0 = v.total - XF + 1.6
+        t1 = min(t0 + 6.0, total - 2.0)
+        fc = (cl + f";[0:v]fps=30,settb=AVTB,setsar=1,format=yuv420p[m];[m][c]xfade=transition=fade:duration={XF}:offset={v.total - XF:.3f}[x];"
+              f"[3:v]format=rgba,fade=t=in:st={t0:.3f}:d=0.6:alpha=1,fade=t=out:st={t1:.3f}:d=0.6:alpha=1[lt];"
+              f"[x][lt]overlay=0:0:enable='between(t,{t0:.3f},{t1 + 0.7:.3f})',fade=t=out:st={total - 1.4:.3f}:d=1.4,format=yuv420p[v]")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", main_mp4, "-i", a.outro, "-i", wav,
+                        "-loop", "1", "-framerate", "30", "-t", f"{total:.3f}", "-i", lt_png, "-filter_complex", fc,
+                        "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-t", f"{total:.3f}", "-movflags", "+faststart", a.out], check=True)
     print("wrote", a.out, file=sys.stderr)
 
 
