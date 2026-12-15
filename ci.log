@@ -1,0 +1,15 @@
+run 49495840013 commit 5bd8f8d8651f15e5b9b8a3f1bb13e99c2b326389
+=== STEP: __run_2
+myQNX sign-in: OK
+curl: (7) Failed to connect to support7.qnx.com port 443 after 24946 ms: Couldn't connect to server
+download try 1 failed, retrying in 20 s
+curl: (7) Failed to connect to support7.qnx.com port 443 after 15614 ms: Couldn't connect to server
+download try 2 failed, retrying in 40 s
+curl: (28) SSL connection timeout
+download try 3 failed, retrying in 60 s
+-rw-r--r-- 1 runner runner 104701288 Dec 15 08:21 qnx-setup-lin.run
+Syncing license keys from myQNX ...
+License keys found: 1 matching lines
+Installing SDP 8.0 (this takes a while the first time) ...
+::error::SDP install failed
+Error: Cannot find matching license key: License key check failed: [license key hidden]: License key is not activated. Use -activateLicenseKey to add and activate a license key
