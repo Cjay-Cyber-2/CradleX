@@ -70,13 +70,17 @@ def svg_image(name, width):
 # ---- log parsing ----------------------------------------------------------
 class Run:
     def __init__(self, path):
-        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+        lines = open(path, encoding="utf-8", errors="replace", newline="\n").read().split("\n")
         host = None
         if os.path.exists(path + ".tsv"):
             host = []
-            for l in open(path + ".tsv", encoding="utf-8", errors="replace"):
+            # newline="\n": console lines can hold bare carriage returns
+            for l in open(path + ".tsv", encoding="utf-8", errors="replace", newline="\n"):
                 a, _, b = l.rstrip("\n").partition("\t")
-                host.append((float(a), b))
+                try:
+                    host.append((float(a), b))
+                except ValueError:
+                    continue
         self.C, self.P, self.G, self.Hg = [], [], [], []
         self.console = []          # (time, text)
         self.scenes = []           # (time, n, title)
@@ -261,12 +265,34 @@ SCENE_TEXT = {
 }
 
 
+def tracked(d, cx, y, parts, f, tracking):
+    """Draw centred text with letter spacing. parts: [(string, colour), ...]"""
+    chars = [(ch, col) for s_, col in parts for ch in s_]
+    widths = [d.textlength(ch, font=f) for ch, _ in chars]
+    total = sum(widths) + tracking * (len(chars) - 1)
+    x = cx - total / 2
+    for (ch, col), w in zip(chars, widths):
+        d.text((x, y), ch, font=f, fill=col)
+        x += w + tracking
+
+
+def make_logo():
+    """The CradleX logo (mark, wordmark, slogan) drawn with the brand fonts."""
+    img = Image.new("RGBA", (900, 480), (0, 0, 0, 0))
+    mk = svg_image("cradlex-mark.svg", 240)
+    img.paste(mk, ((900 - mk.width) // 2, 0), mk)
+    d = ImageDraw.Draw(img)
+    tracked(d, 450, 250, [("Cradle", MULBERRY), ("X", TERRA_D)], font("brand", 118, 700), -4)
+    tracked(d, 450, 405, [("EVERY BEGINNING MATTERS.", (0x78, 0x66, 0x75))], font("ui", 26, 600), 8)
+    return img
+
+
 class Renderer:
     def __init__(self, run, dev_label):
         self.run = run
         self.dev_label = dev_label
         self.stats = run.stats()
-        self.logo = svg_image("cradlex-logo.svg", 900)
+        self.logo = make_logo()
         self.mark = svg_image("cradlex-mark-light.svg", 64)
         self.mark_big = svg_image("cradlex-mark.svg", 220)
         # process table timeline from @G
@@ -343,44 +369,62 @@ class Renderer:
         d.rectangle((0, 0, W, H), fill=OBSIDIAN)
         img.paste(self.mark, (80, 60), self.mark)
         text(d, (160, 70), "How CradleX uses QNX", font("brand", 44, 700), PORCELAIN)
-        text(d, (160, 126), "Five small processes, each isolated by the microkernel. A crash in one cannot corrupt another.",
+        text(d, (160, 126), "Separate processes, each isolated by the QNX microkernel. A crash in one cannot corrupt another.",
              font("ui", 24, 400), MUTED)
+        BW, BH = 540, 200
+        xs = [90, 690, 1290]
+        gx, gy = 690, 210
+        by = 560
         boxes = [
-            ("cradle-guard", "Supervisor · priority 45", "posix_spawn, waitpid, pulses, restart timing", 760, 250, LAVENDER),
-            ("cradle-plant", "Incubator + baby model", "Resource manager: /dev/cradle/hw, fault, status", 160, 560, TERRA),
-            ("cradle-heater", "Heater driver", "Message-passing server \"cradle_heater\"", 760, 560, TERRA),
-            ("cradle-ctl", "50 Hz controller · priority 40", "Timer pulses, MsgSend + TimerTimeout, shm checkpoint", 1360, 560, TERRA),
+            ("cradle-guard", "Supervisor · priority 45", "posix_spawn, waitpid, pulses; restarts a crashed process and times it", gx, gy, LAVENDER),
+            ("cradle-plant", "Simulated incubator + baby", "Resource manager: /dev/cradle/hw, /dev/cradle/fault, /dev/cradle/status", xs[0], by, TERRA),
+            ("cradle-heater", "Heater driver", "Message-passing server; only it may set heater power", xs[1], by, TERRA),
+            ("cradle-ctl", "50 Hz controller · priority 40", "Timer pulses, MsgSend with a 4 ms TimerTimeout, shared-memory checkpoint", xs[2], by, TERRA),
         ]
+        # links first, under the boxes
+        a = ease((t - 1.6) / 0.8)
+        if a > 0:
+            col = blend(OBSIDIAN, BORDER, a)
+            bus = 470
+            d.line((gx + BW // 2, gy + BH, gx + BW // 2, bus), fill=col, width=3)
+            d.line((xs[0] + BW // 2, bus, xs[2] + BW // 2, bus), fill=col, width=3)
+            for x in xs:
+                d.line((x + BW // 2, bus, x + BW // 2, by), fill=col, width=3)
+            text(d, (gx + BW // 2 + 16, gy + BH + 18), "spawns, watches, restarts", font("ui", 20, 500), blend(OBSIDIAN, MUTED, a))
+            # data path under the boxes: ctl -> heater -> plant, and ctl reads sensors from plant
+            tc = blend(OBSIDIAN, TERRA, a)
+            lc = blend(OBSIDIAN, PORCELAIN, a)
+
+            def arrow(x0, x1, y, label):
+                d.line((x0, y, x1, y), fill=tc, width=3)
+                s_ = -1 if x1 < x0 else 1
+                d.polygon([(x1, y), (x1 - 14 * s_, y - 8), (x1 - 14 * s_, y + 8)], fill=tc)
+                text(d, ((x0 + x1) / 2, y + 12), label, font("mono", 20, 600), lc, "ma")
+            arrow(xs[2] + 40, xs[1] + BW - 40, by + BH + 40, "MsgSend: heater watts")
+            arrow(xs[1] + 40, xs[0] + BW - 40, by + BH + 40, "devctl: apply watts")
+            y2 = by + BH + 110
+            d.line((xs[2] + BW // 2, by + BH, xs[2] + BW // 2, y2), fill=tc, width=3)
+            d.line((xs[0] + BW // 2, y2, xs[2] + BW // 2, y2), fill=tc, width=3)
+            d.line((xs[0] + BW // 2, y2, xs[0] + BW // 2, by + BH + 6), fill=tc, width=3)
+            d.polygon([(xs[0] + BW // 2, by + BH + 2), (xs[0] + BW // 2 - 8, by + BH + 16), (xs[0] + BW // 2 + 8, by + BH + 16)], fill=tc)
+            text(d, (W // 2, y2 + 12), "devctl: read the probes, every 20 ms", font("mono", 20, 600), lc, "ma")
         k = 0
         for name, sub1, sub2, x, y, col in boxes:
-            a = ease((t - 0.3 - k * 0.35) / 0.6)
+            a = ease((t - 0.3 - k * 0.3) / 0.6)
             k += 1
             if a <= 0:
                 continue
-            bw, bh = 520, 170
-            rr(d, (x - 60, y, x - 60 + bw, y + bh), 14, fill=blend(OBSIDIAN, ELEV, a), outline=blend(OBSIDIAN, col, a), width=2)
-            text(d, (x - 30, y + 24), name, font("mono", 32, 700), blend(OBSIDIAN, PORCELAIN, a))
-            text(d, (x - 30, y + 78), sub1, font("ui", 24, 600), blend(OBSIDIAN, col, a))
-            text(d, (x - 30, y + 116), sub2, font("ui", 21, 400), blend(OBSIDIAN, MUTED, a))
-        a = ease((t - 2.0) / 0.8)
-        if a > 0:
-            col = blend(OBSIDIAN, BORDER, a)
-            for x in (460, 1020, 1620):
-                d.line((x - 60 + 200, 420, x - 60 + 200, 560), fill=col, width=3)
-            d.line((400, 490, 1560, 490), fill=col, width=3)
-            d.line((1020, 420, 1020, 490), fill=col, width=3)
-            lc = blend(OBSIDIAN, MUTED, a)
-            text(d, (1080, 446), "spawns, watches, restarts", font("ui", 20, 500), lc)
-            # data path
-            d.line((620, 820, 700, 820), fill=blend(OBSIDIAN, TERRA, a), width=3)
-            d.line((1220, 820, 1300, 820), fill=blend(OBSIDIAN, TERRA, a), width=3)
-            text(d, (660, 830), "devctl", font("mono", 20, 500), lc, "ma")
-            text(d, (1260, 830), "MsgSend", font("mono", 20, 500), lc, "ma")
+            rr(d, (x, y, x + BW, y + BH), 14, fill=blend(OBSIDIAN, ELEV, a), outline=blend(OBSIDIAN, col, a), width=2)
+            text(d, (x + 28, y + 22), name, font("mono", 32, 700), blend(OBSIDIAN, PORCELAIN, a))
+            text(d, (x + 28, y + 74), sub1, font("ui", 24, 600), blend(OBSIDIAN, col, a))
+            f2 = font("ui", 20, 400)
+            for i, ln in enumerate(wrap(sub2, f2, BW - 56, d)[:2]):
+                text(d, (x + 28, y + 116 + i * 28), ln, f2, blend(OBSIDIAN, MUTED, a))
         a = ease((t - 3.2) / 0.8)
         if a > 0:
-            text(d, (W // 2, 930), "If heater commands stop for 300 ms, a hardware-style watchdog in the incubator turns the heater off.",
+            text(d, (W // 2, 975), "If heater commands stop for 300 ms, a hardware-style watchdog in the incubator turns the heater off.",
                  font("ui", 24, 500), blend(OBSIDIAN, PORCELAIN, a), "ma")
-            text(d, (W // 2, 975), "The AI Probe Sentinel can only remove a lying probe from the vote. It never sets the heater.",
+            text(d, (W // 2, 1018), "The AI Probe Sentinel can only remove a lying probe from the vote. It never sets the heater.",
                  font("ui", 24, 500), blend(OBSIDIAN, LAVENDER, a), "ma")
 
     # ---------- the live dashboard ----------
@@ -625,7 +669,7 @@ class Renderer:
         rr(d, box, 14, fill=ELEV)
         text(d, (x0 + 22, y0 + 12), "INCIDENT TIMELINE", font("ui", 14, 700), MUTED)
         span = max(run.t1 - run.t0, 1e-6)
-        X = lambda tt: x0 + 210 + (x1 - x0 - 240) * (tt - run.t0) / span
+        X = lambda tt: x0 + 210 + (x1 - x0 - 290) * (tt - run.t0) / span
         d.line((X(run.t0), y0 + 40, X(run.t1), y0 + 40), fill=BORDER, width=2)
         d.line((X(run.t0), y0 + 40, X(min(t, run.t1)), y0 + 40), fill=TERRA, width=4)
         for tt, n, title in run.scenes:

@@ -46,6 +46,26 @@ minutes) is printed by the processes on the QNX target and read from the recorde
 console log. Incubator time runs 30x faster than real time so a long night fits
 into two minutes.
 
+## Measured on QNX 8.0
+
+From the run recorded in [`results/qnx80-x86_64-qemu-demo.log`](results/qnx80-x86_64-qemu-demo.log)
+(QNX 8.0.0 x86_64, QEMU with KVM on a GitHub Actions runner, 2 CPUs, built and booted by
+`.github/workflows/qnx.yml`, run 49442702769). Every figure below is printed by the CradleX
+processes on the target; nothing is estimated.
+
+| Measurement | Result |
+|---|---|
+| Baby core temperature inside 36.5–37.5 °C | 100 % of the run (36.98 to 37.01 °C over 46 incubator minutes) |
+| 50 Hz control cycles / missed 20 ms deadlines | 4,608 / 0 |
+| Worst scheduling jitter, whole run | 945 µs |
+| CPU flood (busy threads on both CPUs at priority 15 for 10 s) | 0 missed deadlines, worst jitter 346 µs |
+| Heater driver killed with SIGSEGV → back in service | 21.2 ms (old pid 311318 → new pid 446486) |
+| Controller killed with SIGSEGV → back in service | 26.4 ms, resumed from a shared-memory checkpoint written 105 ms before the crash, probe quarantine kept |
+| Longest pause in heater commands | 131 ms (the plant's watchdog limit is 300 ms; 0 watchdog trips) |
+| Drifting skin probe caught | 3.3 s after the drift started (1.6 incubator minutes), probe quarantined, control continued on probe B + digital twin |
+
+These are software measurements in an emulator, not clinical results.
+
 ## How it uses QNX
 
 CradleX is five small processes. Each one is isolated by the microkernel, so a
@@ -114,7 +134,11 @@ make -f Makefile.qnx ARCH=aarch64le  # -> build/qnx-aarch64le/
 ```sh
 bash scripts/ci/make-image.sh build/qnx-x86_64 ~/cradlex-image
 python3 scripts/ci/boot_and_run.py ~/cradlex-image demo-run.log
+python3 tools/render_video.py demo-run.log cradlex-demo.mp4   # the dashboard video
 ```
+
+`mkqnximage --run` uses QEMU with bridge networking, so the host needs
+`qemu-system-x86` and `bridge-utils` (`brctl`).
 
 The image runs `/data/cradle/cradle-demo.sh` at boot. On any QNX 8.0 target you
 can also copy `build/qnx-<arch>/*` to the target and run
@@ -123,9 +147,12 @@ hand with `echo ... > /dev/cradle/fault`.
 
 ### Continuous build on GitHub
 
-`.github/workflows/qnx.yml` installs SDP 8.0, compiles with `qcc`, builds the QNX
-image, boots it in QEMU with KVM and runs the full demo on every push. The console
-log of each run is attached to the workflow run as an artifact.
+`.github/workflows/qnx.yml` installs SDP 8.0 with the QNX Software Center command-line
+tool (using the `MYQNX_USER` and `MYQNX_PASSWORD` repository secrets of a myQNX account
+that holds a QNX 8.0 license), compiles with `qcc`, builds the QNX image with
+`mkqnximage`, boots it in QEMU with KVM and runs the full demo on every push to `main`.
+The console log of each run is attached to the workflow run as an artifact and
+published to the `ci-results` branch.
 
 ### Linux test harness (no QNX needed)
 
