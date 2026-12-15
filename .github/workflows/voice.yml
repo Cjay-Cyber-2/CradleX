@@ -1,0 +1,35 @@
+# Makes the narration for the demo video with the open Kokoro TTS model and
+# publishes the WAV files to the voice-out branch. Runs only when the
+# voice-build branch is pushed. No secrets are used.
+name: narration
+on:
+  push:
+    branches: [voice-build]
+permissions:
+  contents: write
+jobs:
+  voice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install Kokoro
+        run: pip install kokoro-onnx soundfile
+      - name: Get the model
+        run: |
+          base=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+          curl -fsSL -o /tmp/kokoro.onnx $base/kokoro-v1.0.onnx
+          curl -fsSL -o /tmp/voices.bin $base/voices-v1.0.bin
+      - name: Synthesise
+        run: python tools/voice/synth.py tools/voice/lines.json /tmp/kokoro.onnx /tmp/voices.bin /tmp/voice af_heart bf_emma am_michael
+      - name: Publish to voice-out
+        run: |
+          cd /tmp/voice
+          git init -q -b voice-out
+          git config user.name "cradlex-ci"
+          git config user.email "cradlex-ci@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Narration for ${{ github.sha }}"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" voice-out
