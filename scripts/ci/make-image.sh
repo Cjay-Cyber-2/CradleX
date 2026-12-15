@@ -18,8 +18,14 @@ cd "$WORK"
 
 # run the demo once the system is up; output goes to the serial console
 cat > local/snippets/post_start.custom <<'EOS'
+echo "CRADLEX: files on the target:"
+ls -la /data/cradle 2>&1
 echo "CRADLEX: starting demo"
-/data/cradle/cradle-demo.sh /data/cradle
+if [ -f /data/cradle/cradle-demo.sh ]; then
+  ksh /data/cradle/cradle-demo.sh /data/cradle
+else
+  echo "CRADLEX: demo files missing on /data"
+fi
 EOS
 
 mkqnximage --type=qemu --arch=x86_64 --hostname=cradlex --build > mkqnximage.log 2>&1 || {

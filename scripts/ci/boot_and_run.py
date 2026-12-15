@@ -53,7 +53,7 @@ def run(cmd, out, tsv):
     os.close(slave)
     t0 = time.time()
     buf = b""
-    started = logged_in = False
+    started = logged_in = booted = False
     login_tries = 0
     pending_pw = None
     saw_end = False
@@ -82,15 +82,17 @@ def run(cmd, out, tsv):
                 tsv.write(f"{now:.3f}\t{line}\n")
                 if not line.startswith(("@C", "@P")):
                     print(line, flush=True)
-                if "CRADLEX: starting demo" in line or "### CRADLEX DEMO START" in line:
+                if "### CRADLEX DEMO START" in line:
                     started = True
+                if "Startup complete" in line or "demo files missing" in line:
+                    booted = True
                 if END in line:
                     saw_end = True
                 if line.startswith("Shutdown[") and not started:
                     crashed_t = now
             tail = buf.decode("utf-8", "replace")
             # interactive fallback: the demo did not start by itself
-            if not started and re.search(r"login:\s*$", tail):
+            if booted and not started and re.search(r"login:\s*$", tail):
                 users = [("root", "root"), ("qnxuser", "qnxuser"), ("root", "")]
                 if login_tries < len(users):
                     u, pending_pw = users[login_tries]
@@ -102,9 +104,9 @@ def run(cmd, out, tsv):
                 send(pending_pw + "\r")
                 pending_pw = None
                 buf = b""
-            elif not started and not logged_in and re.search(r"[#$] $", tail):
+            elif booted and not started and not logged_in and re.search(r"[#$] $", tail):
                 logged_in = True
-                send("/data/cradle/cradle-demo.sh /data/cradle\r")
+                send("ls -la /data /data/cradle; ksh /data/cradle/cradle-demo.sh /data/cradle\r")
                 buf = b""
         if saw_end:
             time.sleep(2)
@@ -124,6 +126,9 @@ def run(cmd, out, tsv):
     except Exception:
         p.kill()
     os.close(master)
+    # mkqnximage starts QEMU in its own process: make sure nothing still holds the disk
+    subprocess.run(["pkill", "-f", "qemu-system-x86_64"], check=False)
+    time.sleep(2)
     return saw_end, time.time() - t0
 
 
